@@ -1,3 +1,4 @@
+
 package com.paymentgateway.idempotentpaymentgateway;
 
 import jakarta.persistence.Entity;
@@ -5,6 +6,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.Column;
 
 import java.math.BigDecimal;
 
@@ -21,6 +23,9 @@ public class Payment {
     private String currency;
 
     private String status;
+
+    @Column(name = "idempotency_key", unique = true)
+    private String idempotencyKey;
 
     public Payment() {
     }
@@ -51,5 +56,13 @@ public class Payment {
 
     public void setStatus(String status) {
         this.status = status;
+    }
+
+    public String getIdempotencyKey() {
+        return idempotencyKey;
+    }
+
+    public void setIdempotencyKey(String idempotencyKey) {
+        this.idempotencyKey = idempotencyKey;
     }
 }
