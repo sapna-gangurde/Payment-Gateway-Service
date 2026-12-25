@@ -1,16 +1,45 @@
-# React + Vite
+# PayFlow Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+The React application uses the Spring Boot API for registration, login, and
+payment operations.
 
-Currently, two official plugins are available:
+## Run locally
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+1. Start MySQL and configure the backend database credentials.
+2. Set `JWT_SECRET_BASE64` to a Base64-encoded secret containing at least 32
+   decoded bytes.
+3. From the repository root, start the backend:
 
-## React Compiler
+   ```powershell
+   .\mvnw.cmd spring-boot:run
+   ```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+4. In this directory, install the dependencies if needed and start Vite:
 
-## Expanding the ESLint configuration
+   ```powershell
+   npm install
+   npm run dev
+   ```
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+Open `http://localhost:5173`. The backend CORS configuration allows this
+development origin. The API base URL defaults to `http://localhost:8080/api`;
+set `VITE_API_URL` at build time to use another API base URL.
+
+## Available checks
+
+```powershell
+npm run lint
+npm run build
+```
+
+There is no frontend test script configured in `package.json`.
+
+## Authentication and payments
+
+Register, then log in to open the payment dashboard. The access token is held
+only in React memory, attached as a Bearer token to protected requests, and
+cleared on logout. Refreshing the page also clears the token.
+
+The dashboard lists the signed-in user's payments, creates payments with an
+idempotency key, shows payment details and attempt history, and offers
+processing for pending payments and retries for failed or timed-out payments.

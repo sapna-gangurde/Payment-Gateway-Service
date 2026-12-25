@@ -31,8 +31,19 @@ class PaymentServiceTest {
     @Mock
     private PaymentRepository paymentRepository;
 
+    @Mock
+    private PaymentAttemptRepository paymentAttemptRepository;
+
+    @Mock
+    private PaymentRetryProperties paymentRetryProperties;
+
+    @Mock
+    private UserRepository userRepository;
+
     @InjectMocks
     private PaymentService paymentService;
+
+    private static final String OWNER_EMAIL = "student@example.com";
 
 
     // TEST 1: Same key + same payment details
@@ -40,12 +51,16 @@ class PaymentServiceTest {
     void returnsExistingPaymentForIdenticalRequest() {
 
         Payment existing = payment("1500.00", "INR");
+        givenOwner(OWNER_EMAIL);
 
-        when(paymentRepository.findByIdempotencyKey("PAY123"))
+        when(paymentRepository.findByIdempotencyKeyAndOwner_Email(
+                "PAY123",
+                OWNER_EMAIL
+        ))
                 .thenReturn(Optional.of(existing));
 
         Payment result = paymentService.createPayment(
-                request("1500"), "PAY123"
+                request("1500"), "PAY123", OWNER_EMAIL
         );
 
         assertSame(existing, result);
@@ -60,14 +75,18 @@ class PaymentServiceTest {
     void rejectsDifferentDetailsForExistingKey() {
 
         Payment existing = payment("1500.00", "INR");
+        givenOwner(OWNER_EMAIL);
 
-        when(paymentRepository.findByIdempotencyKey("PAY123"))
+        when(paymentRepository.findByIdempotencyKeyAndOwner_Email(
+                "PAY123",
+                OWNER_EMAIL
+        ))
                 .thenReturn(Optional.of(existing));
 
         ResponseStatusException exception = assertThrows(
                 ResponseStatusException.class,
                 () -> paymentService.createPayment(
-                        request("2500"), "PAY123"
+                        request("2500"), "PAY123", OWNER_EMAIL
                 )
         );
 
@@ -83,15 +102,19 @@ class PaymentServiceTest {
     void reloadsPaymentWhenInsertHitsUniqueConstraint() {
 
         Payment existing = payment("1500.00", "INR");
+        givenOwner(OWNER_EMAIL);
 
-        when(paymentRepository.findByIdempotencyKey("PAY123"))
+        when(paymentRepository.findByIdempotencyKeyAndOwner_Email(
+                "PAY123",
+                OWNER_EMAIL
+        ))
                 .thenReturn(Optional.empty(), Optional.of(existing));
 
         when(paymentRepository.saveAndFlush(any(Payment.class)))
                 .thenThrow(new DataIntegrityViolationException("duplicate key"));
 
         Payment result = paymentService.createPayment(
-                request("1500"), "PAY123"
+                request("1500"), "PAY123", OWNER_EMAIL
         );
 
         assertSame(existing, result);
@@ -103,8 +126,12 @@ class PaymentServiceTest {
     void rejectsDifferentDetailsWhenInsertHitsUniqueConstraint() {
 
         Payment existing = payment("1500.00", "INR");
+        givenOwner(OWNER_EMAIL);
 
-        when(paymentRepository.findByIdempotencyKey("PAY123"))
+        when(paymentRepository.findByIdempotencyKeyAndOwner_Email(
+                "PAY123",
+                OWNER_EMAIL
+        ))
                 .thenReturn(Optional.empty(), Optional.of(existing));
 
         when(paymentRepository.saveAndFlush(any(Payment.class)))
@@ -113,7 +140,7 @@ class PaymentServiceTest {
         ResponseStatusException exception = assertThrows(
                 ResponseStatusException.class,
                 () -> paymentService.createPayment(
-                        request("2500"), "PAY123"
+                        request("2500"), "PAY123", OWNER_EMAIL
                 )
         );
 
@@ -125,20 +152,25 @@ class PaymentServiceTest {
     @Test
     void createsNewPaymentWhenKeyDoesNotExist() {
 
-        when(paymentRepository.findByIdempotencyKey("NEW123"))
+        givenOwner(OWNER_EMAIL);
+        when(paymentRepository.findByIdempotencyKeyAndOwner_Email(
+                "NEW123",
+                OWNER_EMAIL
+        ))
                 .thenReturn(Optional.empty());
 
         when(paymentRepository.saveAndFlush(any(Payment.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
         Payment result = paymentService.createPayment(
-                request("500"), "NEW123"
+                request("500"), "NEW123", OWNER_EMAIL
         );
 
         assertEquals(new BigDecimal("500"), result.getAmount());
         assertEquals("INR", result.getCurrency());
         assertEquals(PaymentStatus.PENDING, result.getStatus());
         assertEquals("NEW123", result.getIdempotencyKey());
+        assertEquals(OWNER_EMAIL, result.getOwner().getEmail());
 
         verify(paymentRepository)
                 .saveAndFlush(any(Payment.class));
@@ -150,14 +182,20 @@ class PaymentServiceTest {
     void rejectsDifferentCurrencyForExistingKey() {
 
         Payment existing = payment("1500.00", "INR");
+        givenOwner(OWNER_EMAIL);
 
-        when(paymentRepository.findByIdempotencyKey("PAY123"))
+        when(paymentRepository.findByIdempotencyKeyAndOwner_Email(
+                "PAY123",
+                OWNER_EMAIL
+        ))
                 .thenReturn(Optional.of(existing));
 
         ResponseStatusException exception = assertThrows(
                 ResponseStatusException.class,
                 () -> paymentService.createPayment(
-                        requestWithCurrency("1500", "USD"), "PAY123"
+                        requestWithCurrency("1500", "USD"),
+                        "PAY123",
+                        OWNER_EMAIL
                 )
         );
 
@@ -169,7 +207,11 @@ class PaymentServiceTest {
     @Test
     void propagatesDatabaseErrorWhenConcurrentPaymentCannotBeFound() {
 
-        when(paymentRepository.findByIdempotencyKey("PAY123"))
+        givenOwner(OWNER_EMAIL);
+        when(paymentRepository.findByIdempotencyKeyAndOwner_Email(
+                "PAY123",
+                OWNER_EMAIL
+        ))
                 .thenReturn(Optional.empty(), Optional.empty());
 
         when(paymentRepository.saveAndFlush(any(Payment.class)))
@@ -178,19 +220,47 @@ class PaymentServiceTest {
         assertThrows(
                 DataIntegrityViolationException.class,
                 () -> paymentService.createPayment(
-                        request("1500"), "PAY123"
+                        request("1500"), "PAY123", OWNER_EMAIL
                 )
         );
+    }
+
+    @Test
+    void rejectsCrossUserKeyCollisionWithoutReturningExistingPayment() {
+        String otherOwner = "other@example.com";
+        givenOwner(otherOwner);
+        when(paymentRepository.findByIdempotencyKeyAndOwner_Email(
+                "PAY123",
+                otherOwner
+        )).thenReturn(Optional.empty());
+        when(paymentRepository.saveAndFlush(any(Payment.class)))
+                .thenThrow(new DataIntegrityViolationException("duplicate key"));
+        when(paymentRepository.existsByIdempotencyKey("PAY123"))
+                .thenReturn(true);
+
+        ResponseStatusException exception = assertThrows(
+                ResponseStatusException.class,
+                () -> paymentService.createPayment(
+                        request("1500"),
+                        "PAY123",
+                        otherOwner
+                )
+        );
+
+        assertEquals(HttpStatus.CONFLICT, exception.getStatusCode());
+        verify(paymentRepository, never())
+                .findByIdempotencyKeyAndOwner_Email("PAY123", OWNER_EMAIL);
     }
 
     @Test
     void retrievesAllPaymentsFromRepository() {
 
         List<Payment> payments = List.of(payment("1500.00", "INR"));
-        when(paymentRepository.findAll()).thenReturn(payments);
+        when(paymentRepository.findAllByOwner_Email(OWNER_EMAIL))
+                .thenReturn(payments);
 
-        assertSame(payments, paymentService.getAllPayments());
-        verify(paymentRepository).findAll();
+        assertSame(payments, paymentService.getAllPayments(OWNER_EMAIL));
+        verify(paymentRepository).findAllByOwner_Email(OWNER_EMAIL);
     }
 
 
@@ -202,8 +272,20 @@ class PaymentServiceTest {
         payment.setAmount(new BigDecimal(amount));
         payment.setCurrency(currency);
         payment.setIdempotencyKey("PAY123");
+        payment.setOwner(user(OWNER_EMAIL));
 
         return payment;
+    }
+
+    private void givenOwner(String email) {
+        when(userRepository.findByEmail(email))
+                .thenReturn(Optional.of(user(email)));
+    }
+
+    private User user(String email) {
+        User user = new User();
+        user.setEmail(email);
+        return user;
     }
 
 

@@ -17,21 +17,28 @@ public class PaymentService {
     private final PaymentRepository paymentRepository;
     private final PaymentAttemptRepository paymentAttemptRepository;
     private final PaymentRetryProperties paymentRetryProperties;
+    private final UserRepository userRepository;
 
     public PaymentService(
             PaymentRepository paymentRepository,
             PaymentAttemptRepository paymentAttemptRepository,
-            PaymentRetryProperties paymentRetryProperties) {
+            PaymentRetryProperties paymentRetryProperties,
+            UserRepository userRepository) {
         this.paymentRepository = paymentRepository;
         this.paymentAttemptRepository = paymentAttemptRepository;
         this.paymentRetryProperties = paymentRetryProperties;
+        this.userRepository = userRepository;
     }
 
     // Create payment with idempotency handling
-    public Payment createPayment(PaymentRequest request, String idempotencyKey) {
+    public Payment createPayment(
+            PaymentRequest request,
+            String idempotencyKey,
+            String ownerEmail) {
 
-        var existingPayment =
-                paymentRepository.findByIdempotencyKey(idempotencyKey);
+        User owner = findOwner(ownerEmail);
+        var existingPayment = paymentRepository
+                .findByIdempotencyKeyAndOwner_Email(idempotencyKey, ownerEmail);
 
         if (existingPayment.isPresent()) {
 
@@ -50,26 +57,34 @@ public class PaymentService {
         payment.setCurrency(request.getCurrency());
         payment.setStatus(PaymentStatus.PENDING);
         payment.setIdempotencyKey(idempotencyKey);
+        payment.setOwner(owner);
 
         try {
             return paymentRepository.saveAndFlush(payment);
 
         } catch (DataIntegrityViolationException exception) {
 
-            var concurrentPayment =
-                    paymentRepository.findByIdempotencyKey(idempotencyKey);
+            var concurrentPayment = paymentRepository
+                    .findByIdempotencyKeyAndOwner_Email(
+                            idempotencyKey,
+                            ownerEmail
+                    );
 
-            if (concurrentPayment.isEmpty()) {
-                throw exception;
+            if (concurrentPayment.isPresent()) {
+                Payment existing = concurrentPayment.get();
+
+                if (matchesRequest(existing, request)) {
+                    return existing;
+                }
+
+                throw conflict();
             }
 
-            Payment existing = concurrentPayment.get();
-
-            if (matchesRequest(existing, request)) {
-                return existing;
+            if (paymentRepository.existsByIdempotencyKey(idempotencyKey)) {
+                throw conflict();
             }
 
-            throw conflict();
+            throw exception;
         }
     }
 
@@ -78,23 +93,25 @@ public class PaymentService {
     public Payment updatePaymentStatus(
             Long id,
             String idempotencyKey,
-            PaymentStatus newStatus) {
+            PaymentStatus newStatus,
+            String ownerEmail) {
 
         executeAttempt(
                 id,
                 idempotencyKey,
                 PaymentOperation.PROCESS,
                 newStatus,
-                null
+                null,
+                ownerEmail
         );
-        return paymentRepository.findById(id)
+        return paymentRepository.findByIdAndOwner_Email(id, ownerEmail)
                 .orElseThrow(() -> paymentNotFound(id));
     }
 
     // Retrieve payment by ID
-    public Payment getPaymentById(Long id) {
+    public Payment getPaymentById(Long id, String ownerEmail) {
 
-        return paymentRepository.findById(id)
+        return paymentRepository.findByIdAndOwner_Email(id, ownerEmail)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Payment not found with ID: " + id
@@ -102,23 +119,25 @@ public class PaymentService {
     }
 
     @Transactional(readOnly = true)
-    public List<Payment> getAllPayments() {
+    public List<Payment> getAllPayments(String ownerEmail) {
 
-        return paymentRepository.findAll();
+        return paymentRepository.findAllByOwner_Email(ownerEmail);
     }
 
     @Transactional
     public PaymentAttemptOperationResult recordPaymentAttempt(
             Long paymentId,
             String idempotencyKey,
-            PaymentAttemptRequest request) {
+            PaymentAttemptRequest request,
+            String ownerEmail) {
 
         return executeAttempt(
                 paymentId,
                 idempotencyKey,
                 PaymentOperation.PROCESS,
                 request.getStatus(),
-                request.getFailureReason()
+                request.getFailureReason(),
+                ownerEmail
         );
     }
 
@@ -126,14 +145,16 @@ public class PaymentService {
     public PaymentAttemptOperationResult processPayment(
             Long paymentId,
             String idempotencyKey,
-            PaymentProcessRequest request) {
+            PaymentProcessRequest request,
+            String ownerEmail) {
 
         return executeAttempt(
                 paymentId,
                 idempotencyKey,
                 PaymentOperation.PROCESS,
                 request.getOutcome(),
-                request.getFailureReason()
+                request.getFailureReason(),
+                ownerEmail
         );
     }
 
@@ -141,21 +162,25 @@ public class PaymentService {
     public PaymentAttemptOperationResult retryPayment(
             Long paymentId,
             String idempotencyKey,
-            PaymentProcessRequest request) {
+            PaymentProcessRequest request,
+            String ownerEmail) {
 
         return executeAttempt(
                 paymentId,
                 idempotencyKey,
                 PaymentOperation.RETRY,
                 request.getOutcome(),
-                request.getFailureReason()
+                request.getFailureReason(),
+                ownerEmail
         );
     }
 
     @Transactional(readOnly = true)
-    public PaymentAttemptHistoryResponse getPaymentAttemptHistory(Long paymentId) {
+    public PaymentAttemptHistoryResponse getPaymentAttemptHistory(
+            Long paymentId,
+            String ownerEmail) {
 
-        paymentRepository.findById(paymentId)
+        paymentRepository.findByIdAndOwner_Email(paymentId, ownerEmail)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Payment not found with ID: " + paymentId
@@ -170,6 +195,14 @@ public class PaymentService {
         return new PaymentAttemptHistoryResponse(paymentId, attempts);
     }
 
+    private User findOwner(String ownerEmail) {
+        return userRepository.findByEmail(ownerEmail)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "User not found"
+                ));
+    }
+
     private PaymentAttemptResponse toAttemptResponse(PaymentAttempt attempt) {
         return new PaymentAttemptResponse(
                 attempt.getId(),
@@ -181,8 +214,11 @@ public class PaymentService {
         );
     }
 
-    private Payment findPaymentForUpdate(Long paymentId) {
-        return paymentRepository.findByIdForUpdate(paymentId)
+    private Payment findPaymentForUpdate(Long paymentId, String ownerEmail) {
+        return paymentRepository.findByIdForUpdateAndOwner_Email(
+                        paymentId,
+                        ownerEmail
+                )
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Payment not found with ID: " + paymentId
@@ -194,9 +230,10 @@ public class PaymentService {
             String idempotencyKey,
             PaymentOperation operation,
             PaymentStatus outcome,
-            String failureReason) {
+            String failureReason,
+            String ownerEmail) {
 
-        Payment payment = findPaymentForUpdate(paymentId);
+        Payment payment = findPaymentForUpdate(paymentId, ownerEmail);
         var existingAttempt = paymentAttemptRepository
                 .findByPayment_IdAndIdempotencyKey(paymentId, idempotencyKey);
         if (existingAttempt.isPresent()) {

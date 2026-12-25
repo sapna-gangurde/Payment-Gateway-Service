@@ -30,8 +30,10 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(PaymentController.class)
@@ -79,16 +81,50 @@ class PaymentSecurityTest extends JwtTestProperties {
 
     @Test
     void validJwtGrantsAccessToPaymentApi() throws Exception {
-        when(paymentService.getAllPayments()).thenReturn(List.of());
+        when(paymentService.getAllPayments("student@example.com"))
+                .thenReturn(List.of());
 
         mockMvc.perform(get("/api/payments")
+                        .header("Origin", "http://localhost:5173")
                         .header("Authorization", "Bearer " + token(
                                 jwtEncoder,
                                 "https://payflow.test",
                                 Instant.now(),
                                 Instant.now().plusSeconds(60)
                         )))
-                .andExpect(status().isOk());
+                .andExpect(status().isOk())
+                .andExpect(header().string(
+                        "Access-Control-Allow-Origin",
+                        "http://localhost:5173"
+                ));
+    }
+
+    @Test
+    void allowsPaymentPreflightFromFrontendOrigin() throws Exception {
+        mockMvc.perform(options("/api/payments")
+                        .header("Origin", "http://localhost:5173")
+                        .header("Access-Control-Request-Method", "POST")
+                        .header(
+                                "Access-Control-Request-Headers",
+                                "content-type,authorization,idempotency-key"
+                        ))
+                .andExpect(status().isOk())
+                .andExpect(header().string(
+                        "Access-Control-Allow-Origin",
+                        "http://localhost:5173"
+                ))
+                .andExpect(header().string(
+                        "Access-Control-Allow-Methods",
+                        org.hamcrest.Matchers.containsString("POST")
+                ))
+                .andExpect(header().string(
+                        "Access-Control-Allow-Headers",
+                        org.hamcrest.Matchers.allOf(
+                                org.hamcrest.Matchers.containsString("content-type"),
+                                org.hamcrest.Matchers.containsString("authorization"),
+                                org.hamcrest.Matchers.containsString("idempotency-key")
+                        )
+                ));
     }
 
     @Test

@@ -47,8 +47,6 @@ class PaymentControllerValidationTest extends JwtTestProperties {
 
     @Test
     void keepsHelloPublicAndRequiresJwtForPaymentApis() throws Exception {
-        when(paymentService.getAllPayments()).thenReturn(List.of());
-
         mockMvc.perform(get("/api/hello"))
                 .andExpect(status().isOk());
 
@@ -80,7 +78,11 @@ class PaymentControllerValidationTest extends JwtTestProperties {
     @Test
     void createsValidPayment() throws Exception {
         Payment payment = payment("12.50", "USD");
-        when(paymentService.createPayment(any(PaymentRequest.class), eq("key-1")))
+        when(paymentService.createPayment(
+                any(PaymentRequest.class),
+                eq("key-1"),
+                eq("student@example.com")
+        ))
                 .thenReturn(payment);
 
         performAuthenticated(post("/api/payments")
@@ -91,7 +93,9 @@ class PaymentControllerValidationTest extends JwtTestProperties {
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.amount").value(12.5))
-                .andExpect(jsonPath("$.currency").value("USD"));
+                .andExpect(jsonPath("$.currency").value("USD"))
+                .andExpect(jsonPath("$.owner").doesNotExist())
+                .andExpect(jsonPath("$.password").doesNotExist());
     }
 
     @ParameterizedTest
@@ -183,7 +187,8 @@ class PaymentControllerValidationTest extends JwtTestProperties {
 
     @Test
     void returnsAnExistingPaymentById() throws Exception {
-        when(paymentService.getPaymentById(42L)).thenReturn(payment("10.00", "USD"));
+        when(paymentService.getPaymentById(42L, "student@example.com"))
+                .thenReturn(payment("10.00", "USD"));
 
         performAuthenticated(get("/api/payments/42"))
                 .andExpect(status().isOk())
@@ -193,7 +198,7 @@ class PaymentControllerValidationTest extends JwtTestProperties {
 
     @Test
     void returnsAllPayments() throws Exception {
-        when(paymentService.getAllPayments())
+        when(paymentService.getAllPayments("student@example.com"))
                 .thenReturn(List.of(payment("10.00", "USD")));
 
         performAuthenticated(get("/api/payments"))
@@ -205,7 +210,8 @@ class PaymentControllerValidationTest extends JwtTestProperties {
 
     @Test
     void returnsEmptyArrayWhenThereAreNoPayments() throws Exception {
-        when(paymentService.getAllPayments()).thenReturn(List.of());
+        when(paymentService.getAllPayments("student@example.com"))
+                .thenReturn(List.of());
 
         performAuthenticated(get("/api/payments"))
                 .andExpect(status().isOk())
@@ -215,7 +221,7 @@ class PaymentControllerValidationTest extends JwtTestProperties {
 
     @Test
     void preservesNotFoundStatusAndMessage() throws Exception {
-        when(paymentService.getPaymentById(404L)).thenThrow(
+        when(paymentService.getPaymentById(404L, "student@example.com")).thenThrow(
                 new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Payment not found with ID: 404"
@@ -231,7 +237,11 @@ class PaymentControllerValidationTest extends JwtTestProperties {
 
     @Test
     void preservesConflictStatusForIdempotencyMismatch() throws Exception {
-        when(paymentService.createPayment(any(PaymentRequest.class), eq("reused-key")))
+        when(paymentService.createPayment(
+                any(PaymentRequest.class),
+                eq("reused-key"),
+                eq("student@example.com")
+        ))
                 .thenThrow(new ResponseStatusException(
                         HttpStatus.CONFLICT,
                         "Idempotency key already used with different payment details"
@@ -266,7 +276,11 @@ class PaymentControllerValidationTest extends JwtTestProperties {
 
     @Test
     void returnsConflictForDatabaseConstraintViolationsWithoutDetails() throws Exception {
-        when(paymentService.createPayment(any(PaymentRequest.class), eq("db-key")))
+        when(paymentService.createPayment(
+                any(PaymentRequest.class),
+                eq("db-key"),
+                eq("student@example.com")
+        ))
                 .thenThrow(new DataIntegrityViolationException(
                         "sensitive SQL and database details"
                 ));
@@ -283,7 +297,7 @@ class PaymentControllerValidationTest extends JwtTestProperties {
 
     @Test
     void returnsSafeMessageForUnexpectedFailures() throws Exception {
-        when(paymentService.getPaymentById(500L))
+        when(paymentService.getPaymentById(500L, "student@example.com"))
                 .thenThrow(new IllegalStateException("internal failure details"));
 
         performAuthenticated(get("/api/payments/500"))
@@ -302,7 +316,9 @@ class PaymentControllerValidationTest extends JwtTestProperties {
 
     private ResultActions performAuthenticated(
             MockHttpServletRequestBuilder request) throws Exception {
-        return mockMvc.perform(request.with(jwt()));
+        return mockMvc.perform(request.with(
+                jwt().jwt(token -> token.subject("student@example.com"))
+        ));
     }
 
     private Payment payment(String amount, String currency) {
@@ -310,6 +326,10 @@ class PaymentControllerValidationTest extends JwtTestProperties {
         payment.setAmount(new BigDecimal(amount));
         payment.setCurrency(currency);
         payment.setStatus(PaymentStatus.PENDING);
+        User owner = new User();
+        owner.setEmail("student@example.com");
+        owner.setPassword("a-hash-that-must-not-be-serialized");
+        payment.setOwner(owner);
         return payment;
     }
 }

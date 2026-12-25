@@ -9,6 +9,8 @@ import jakarta.validation.constraints.Size;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
@@ -37,22 +39,29 @@ public class PaymentController {
             @Size(max = 255,
                     message = "Idempotency-Key must not exceed 255 characters")
             String idempotencyKey,
-            @Valid @RequestBody PaymentRequest request) {
+            @Valid @RequestBody PaymentRequest request,
+            @AuthenticationPrincipal Jwt jwt) {
 
-        return paymentService.createPayment(request, idempotencyKey);
+        return paymentService.createPayment(
+                request,
+                idempotencyKey,
+                jwt.getSubject()
+        );
     }
 
     @GetMapping("/payments")
-    public List<Payment> getAllPayments() {
+    public List<Payment> getAllPayments(@AuthenticationPrincipal Jwt jwt) {
 
-        return paymentService.getAllPayments();
+        return paymentService.getAllPayments(jwt.getSubject());
     }
 
     // Get payment by ID
     @GetMapping("/payments/{id}")
-    public Payment getPaymentById(@PathVariable Long id) {
+    public Payment getPaymentById(
+            @PathVariable Long id,
+            @AuthenticationPrincipal Jwt jwt) {
 
-        return paymentService.getPaymentById(id);
+        return paymentService.getPaymentById(id, jwt.getSubject());
     }
 
     // Update payment status
@@ -64,12 +73,14 @@ public class PaymentController {
             @Size(max = 255,
                     message = "Idempotency-Key must not exceed 255 characters")
             String idempotencyKey,
-            @Valid @RequestBody PaymentStatusRequest request) {
+            @Valid @RequestBody PaymentStatusRequest request,
+            @AuthenticationPrincipal Jwt jwt) {
 
         return paymentService.updatePaymentStatus(
                 id,
                 idempotencyKey,
-                request.getStatus()
+                request.getStatus(),
+                jwt.getSubject()
         );
     }
 
@@ -83,10 +94,16 @@ public class PaymentController {
             @Size(max = 255,
                     message = "Idempotency-Key must not exceed 255 characters")
             String idempotencyKey,
-            @Valid @RequestBody PaymentAttemptRequest request) {
+            @Valid @RequestBody PaymentAttemptRequest request,
+            @AuthenticationPrincipal Jwt jwt) {
 
         return attemptResponse(
-                paymentService.recordPaymentAttempt(id, idempotencyKey, request)
+                paymentService.recordPaymentAttempt(
+                        id,
+                        idempotencyKey,
+                        request,
+                        jwt.getSubject()
+                )
         );
     }
 
@@ -94,9 +111,10 @@ public class PaymentController {
     public PaymentAttemptHistoryResponse getPaymentAttemptHistory(
             @PathVariable
             @Positive(message = "Payment ID must be positive")
-            Long id) {
+            Long id,
+            @AuthenticationPrincipal Jwt jwt) {
 
-        return paymentService.getPaymentAttemptHistory(id);
+        return paymentService.getPaymentAttemptHistory(id, jwt.getSubject());
     }
 
     @PostMapping("/payments/{id}/process")
@@ -109,10 +127,16 @@ public class PaymentController {
             @Size(max = 255,
                     message = "Idempotency-Key must not exceed 255 characters")
             String idempotencyKey,
-            @Valid @RequestBody PaymentProcessRequest request) {
+            @Valid @RequestBody PaymentProcessRequest request,
+            @AuthenticationPrincipal Jwt jwt) {
 
         return attemptResponse(
-                paymentService.processPayment(id, idempotencyKey, request)
+                paymentService.processPayment(
+                        id,
+                        idempotencyKey,
+                        request,
+                        jwt.getSubject()
+                )
         );
     }
 
@@ -126,10 +150,16 @@ public class PaymentController {
             @Size(max = 255,
                     message = "Idempotency-Key must not exceed 255 characters")
             String idempotencyKey,
-            @Valid @RequestBody PaymentProcessRequest request) {
+            @Valid @RequestBody PaymentProcessRequest request,
+            @AuthenticationPrincipal Jwt jwt) {
 
         return attemptResponse(
-                paymentService.retryPayment(id, idempotencyKey, request)
+                paymentService.retryPayment(
+                        id,
+                        idempotencyKey,
+                        request,
+                        jwt.getSubject()
+                )
         );
     }
 
